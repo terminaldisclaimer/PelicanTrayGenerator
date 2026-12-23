@@ -29,6 +29,7 @@ export type WorkerRequest =
   | { id: number; type: 'stackgap'; partId: number; gap: number | null }
   /** Allow or forbid putting this part in a stack. */
   | { id: number; type: 'stackable'; partId: number; on: boolean }
+  | { id: number; type: 'qty'; partId: number; qty: number }
   /** Everything needed to rebuild the current parts later (for saving). */
   | { id: number; type: 'export' }
   /** Replace all parts with previously saved ones. */
@@ -60,6 +61,8 @@ export interface ParsedPart {
   fingers: Side[];
   /** True while the app picks the cutouts (they then depend on the pose). */
   fingerAuto: boolean;
+  /** How many of this part go in the trays (1 or more). */
+  qty: number;
   /** False = this part is never put in a stack. */
   stackable: boolean;
   /** This part's own stacking gap in mm, or null when it uses the tray's setting. */
@@ -108,6 +111,8 @@ export interface SavedPart {
   fingers: Side[] | 'auto';
   stackable?: boolean;
   stackGap?: number | null;
+  /** How many of this part (absent = 1). */
+  qty?: number;
 }
 
 /** One change that would let everything fit in a single tray. */
@@ -133,3 +138,11 @@ export type WorkerResponse =
   | { id: number; type: 'saved'; parts: SavedPart[] }
   /** `expected` = a problem to explain to the user (e.g. parts do not fit), not a bug. */
   | { id: number; type: 'error'; message: string; expected?: boolean };
+
+/**
+ * A part wanted more than once is laid out as that many parts. The second and later copies are known,
+ * inside a layout, by the part's id plus this much for each copy (so copy 3 of part 7 is 7 + 2 × COPY_STEP).
+ */
+export const COPY_STEP = 1_000_000;
+/** Most of one part a tray set may hold. */
+export const MAX_QTY = 50;

@@ -11,6 +11,7 @@ import { FLIP, IDENTITY, mul, ROT_X90, ROT_Y90, ROT_Z90, type Mat3 } from '../ge
 import { autoFingers, buildFromLayout, buildTrays, distinctPoses, planTrays, TrayError, type Side, type TrayOptions, type TrayPart } from '../geom/tray';
 import { buildShell, shellProblem, splitLiner } from '../geom/shell';
 import type { ParsedPart, PoseAction, Suggestion, WorkerRequest, WorkerResponse } from './protocol';
+import { COPY_STEP, MAX_QTY } from './protocol';
 
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -18,7 +19,7 @@ const post = (msg: WorkerResponse, transfer: Transferable[] = []) =>
 /** Originals stay in the worker so re-posing never re-sends the mesh. */
 /** One body of a multi-body part: its mesh as it was in the file, and what has been done to it since. */
 interface Body { name: string; positions: Float32Array; on: boolean; rot: Mat3; move: [number, number, number] }
-interface Stored { bodies?: Body[]; cable?: unknown; pinned?: boolean; /** Where a pinned part's outline is centred, measured from the middle of its coil. */ pinnedAt?: [number, number]; original: TriMesh; candidates: PoseCandidate[]; rotation: Mat3; poseIndex: number; locked: boolean; fingers: Side[] | 'auto'; stackable: boolean; stackGap: number | null; inchesChecked: boolean }
+interface Stored { bodies?: Body[]; cable?: unknown; pinned?: boolean; /** Where a pinned part's outline is centred, measured from the middle of its coil. */ pinnedAt?: [number, number]; original: TriMesh; candidates: PoseCandidate[]; rotation: Mat3; poseIndex: number; locked: boolean; fingers: Side[] | 'auto'; stackable: boolean; stackGap: number | null; inchesChecked: boolean; /** How many of it (absent = 1). */ qty?: number }
 const parts = new Map<number, Stored>();
 let nextPartId = 1;
 
@@ -32,7 +33,7 @@ async function describe(partId: number, candidate?: number): Promise<ParsedPart>
   return {
     partId, ...posed, triangles,
     poseIndex: candidate ?? s.poseIndex, poseCount: s.candidates.length, poseLocked: s.locked,
-    fingers: s.fingers === 'auto' ? autoFingers(posed.height) : s.fingers, fingerAuto: s.fingers === 'auto', stackable: s.stackable, stackGap: s.stackGap,
+    fingers: s.fingers === 'auto' ? autoFingers(posed.height) : s.fingers, fingerAuto: s.fingers === 'auto', stackable: s.stackable, stackGap: s.stackGap, qty: s.pinned ? 1 : s.qty ?? 1,
     bodies: s.bodies?.map((b) => ({ name: b.name, on: b.on, rot: [...b.rot], move: [...b.move] as [number, number, number] })), cable: s.cable, pinned: s.pinned, pinnedAt: s.pinnedAt,
     suggestInches: !s.inchesChecked && looksLikeInches(meshBounds(s.original)),
     large: triangles > LARGE_MESH_TRIANGLES,
@@ -89,15 +90,18 @@ interface Override { unlock?: boolean; allowStack?: boolean; clearGap?: boolean;
  */
 async function trayParts(overrides = new Map<number, Override>(), omit = -1): Promise<TrayPart[]> {
   const k = await initKernel(wasmUrl);
-  return [...parts].filter(([partId]) => partId !== omit).map(([partId, s]) => {
+  return [...parts].filter(([partId]) => partId !== omit).flatMap(([partId, s]) => {
     const ov = overrides.get(partId) ?? {};
+    // A cable round the tray edge is one of a kind; anything else may be wanted several times.
+    const copies = s.pinned ? 1 : Math.max(1, Math.min(MAX_QTY, s.qty ?? 1));
     const pose = (poseIndex: number, r: Mat3) => { const p = posePart(k, s.original, r); return { poseIndex, mesh: p.mesh, silhouette: p.silhouette, height: p.height, size: p.size }; };
     let poses = [pose(-1, s.rotation)];
-    if (!s.pinned && (!s.locked || ov.unlock)) poses = distinctPoses(s.candidates.map((c, i) => pose(i, c.rotation)).sort((a, b) => a.height - b.height || a.poseIndex - b.poseIndex));
-    return {
-      partId, name: s.original.name, poses,
+    // Several of a part all lie the way the one on screen does, so the picture of each is true.
+    if (!s.pinned && copies === 1 && (!s.locked || ov.unlock)) poses = distinctPoses(s.candidates.map((c, i) => pose(i, c.rotation)).sort((a, b) => a.height - b.height || a.poseIndex - b.poseIndex));
+    return Array.from({ length: copies }, (_, c) => ({
+      partId: partId + c * COPY_STEP, name: copies > 1 ? `${s.original.name} (${c + 1} of ${copies})` : s.original.name, poses,
       fingers: s.pinned ? [] : ov.fingers ?? s.fingers, stackable: s.pinned ? false : ov.allowStack ? true : s.stackable, stackGap: ov.clearGap ? null : s.stackGap, pinned: s.pinned, pinnedAt: s.pinnedAt,
-    };
+    }));
   });
 }
 
@@ -315,7 +319,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         for (let i = 0; i < positions.length; i += 3) { x0 = Math.min(x0, positions[i]); x1 = Math.max(x1, positions[i]); y0 = Math.min(y0, positions[i + 1]); y1 = Math.max(y1, positions[i + 1]); }
         s.pinnedAt = [(x0 + x1) / 2, (y0 + y1) / 2];
       }
-      if (old) { s.fingers = old.fingers; s.stackable = old.stackable; s.stackGap = old.stackGap; parts.delete(req.replace!); }
+      if (old) { s.fingers = old.fingers; s.stackable = old.stackable; s.stackGap = old.stackGap; s.qty = s.pinned ? undefined : old.qty; parts.delete(req.replace!); }
       reply(req.id, [await describe(id)]);
     } else if (req.type === 'body') {
       const s = parts.get(req.partId), b = s?.bodies?.[req.index];
@@ -349,7 +353,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     } else if (req.type === 'export') {
       // Copies (not transfers): the worker keeps its meshes.
       const out = [...parts.values()].map((s) => ({
-        name: s.original.name, positions: s.original.positions, poseIndex: s.poseIndex, locked: s.locked, rotation: [...s.rotation], fingers: s.fingers, stackable: s.stackable, stackGap: s.stackGap,
+        name: s.original.name, positions: s.original.positions, poseIndex: s.poseIndex, locked: s.locked, rotation: [...s.rotation], fingers: s.fingers, stackable: s.stackable, stackGap: s.stackGap, qty: s.qty,
         cable: s.cable, pinned: s.pinned, pinnedAt: s.pinnedAt,
         ...(s.bodies ? (() => {
           const all = new Float32Array(s.bodies.reduce((n, b) => n + b.positions.length, 0));
@@ -371,6 +375,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         s.fingers = sp.fingers;
         s.stackable = sp.stackable !== false;
         s.stackGap = sp.stackGap ?? null;
+        s.qty = sp.qty && sp.qty > 1 ? Math.min(MAX_QTY, Math.floor(sp.qty)) : undefined;
         s.cable = sp.cable;
         s.pinned = sp.pinned || undefined;
         s.pinnedAt = sp.pinnedAt;
@@ -398,6 +403,13 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       if (!s) throw new Error('Unknown part');
       s.stackGap = req.gap;
       reply(req.id, [await describe(req.partId)]);
+    } else if (req.type === 'qty') {
+      const s = parts.get(req.partId);
+      if (!s) throw new Error('Unknown part');
+      if (!(Number.isInteger(req.qty) && req.qty >= 1 && req.qty <= MAX_QTY)) throw new Error(`Quantity must be a whole number from 1 to ${MAX_QTY}.`);
+      if (s.pinned && req.qty > 1) throw new Error('A cable coiled round the tray edge can only be there once.');
+      s.qty = req.qty === 1 ? undefined : req.qty;
+      reply(req.id, [await describe(req.partId)]);
     } else if (req.type === 'stackable') {
       const s = parts.get(req.partId);
       if (!s) throw new Error('Unknown part');
@@ -419,9 +431,11 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       // Auto parts take the pose the packer chose (still unlocked).
       for (const t of result.trays)
         for (const pl of t.placements) {
-          const s = parts.get(pl.partId)!;
+          const s = parts.get(pl.partId % COPY_STEP)!;
           if (!s.locked && pl.poseIndex >= 0) { s.poseIndex = pl.poseIndex; s.rotation = s.candidates[pl.poseIndex].rotation; }
         }
+      // Outside the layout every copy goes by its part's own id (the saved layout keeps them apart).
+      for (const t of result.trays) for (const pl of t.placements) { pl.partId %= COPY_STEP; pl.under = pl.under.map((u) => u % COPY_STEP); }
       const now: ParsedPart[] = [];
       for (const id of parts.keys()) now.push(await describe(id));
       const sh = req.shell;

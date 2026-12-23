@@ -252,6 +252,16 @@ The old Python package stays in the repo for now. The web app goes in `web/`.
   along its own side to wherever it is least in the way. Pockets and finger
   holes keep clear of them, and nothing is stacked under them.
 
+### 3.7c More than one of a part
+
+Each part has a **Quantity** (1 to 50, default 1), shown on its row in the parts list; the row's name
+reads "name × 3". The layout treats a part wanted three times as three parts with the same settings
+(finger cutouts, stacking, gap). All copies lie in the pose shown for the part: the layout does not
+turn copies of one part different ways, so the picture of each is true. A cable coiled round the
+tray edge is always one. The quantity is saved with the project, and a saved layout keeps the
+copies apart. The library goes on listing a part that is already in the project (marked "in this
+project"), so the same part can also be added again as a separate row with its own settings.
+
 ### 3.8 Saving
 - The current project (parts with their meshes, poses, finger cutouts, and
   the case settings) is saved automatically in the browser's IndexedDB on

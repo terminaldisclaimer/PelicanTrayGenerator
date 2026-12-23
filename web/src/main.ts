@@ -3,6 +3,7 @@ import { Viewer, renderThumbnail } from './viewer';
 import { initSheet } from './ui/sheet';
 import { GeometryClient } from './worker/client';
 import type { Change, ParsedPart, FileKind, ShellRequest, Suggestion, TrayInfo } from './worker/protocol';
+import { COPY_STEP, MAX_QTY } from './worker/protocol';
 import { DEFAULT_LIFT, DEFAULT_TRAY, fingerCentre, SIDES, type LayoutData, type Side, type TrayOptions } from './geom/tray';
 import { DEFAULT_SHELL, shellExtraHeight, shellPitch, shellProblem, trayInsideShell, type Footprint, type ShellOptions } from './geom/shell';
 import { parseSTL, writeSTL } from './mesh/stl';
@@ -389,7 +390,7 @@ function renderList() {
       li.className = 'part';
       const name = document.createElement('div');
       name.className = 'name';
-      name.textContent = p.mesh.name;
+      name.textContent = p.qty > 1 ? `${p.mesh.name} × ${p.qty}` : p.mesh.name;
       const meta = document.createElement('div');
       meta.className = 'meta';
       const pose = p.poseLocked ? 'pose locked' : 'pose may be turned to fit';
@@ -468,6 +469,26 @@ function renderList() {
 
       li.append(stackRow);
       if (p.stackable) li.append(gapRow);
+      // How many of this part the trays hold. (A cable round the tray edge is one of a kind.)
+      if (!p.pinned) {
+        const qtyRow = document.createElement('label');
+        qtyRow.className = 'row qty-row';
+        const qtyLabel = document.createElement('span');
+        qtyLabel.textContent = 'Quantity';
+        const qtyInput = document.createElement('input');
+        qtyInput.className = 'num';
+        qtyInput.inputMode = 'numeric';
+        qtyInput.autocomplete = 'off';
+        qtyInput.value = String(p.qty);
+        qtyInput.setAttribute('aria-label', `How many of ${p.mesh.name}`);
+        qtyInput.onchange = () => {
+          const v = Number(qtyInput.value.trim());
+          if (!(Number.isInteger(v) && v >= 1 && v <= MAX_QTY)) { toast(`Quantity must be a whole number from 1 to ${MAX_QTY}.`); qtyInput.value = String(p.qty); return; }
+          if (v !== p.qty) update(p, geo.qty(p.partId, v));
+        };
+        qtyRow.append(qtyLabel, qtyInput);
+        li.append(qtyRow);
+      }
       if (fingerOpen === p.partId) li.append(fingerPicker(p));
 
       if (picker?.partId === p.partId) {
@@ -795,7 +816,8 @@ function showResult(result: TrayInfo, shell: SavedLayout['shell'], outer: Footpr
 /** Remember the arrangement with the project, so it comes back exactly as it is. */
 function rememberLayout(result: TrayInfo, options: TrayOptions, shell: SavedLayout['shell'], outer: Footprint, height: number | null) {
   const index = new Map(parts.map((p, i) => [p.partId, i]));
-  const at = (id: number) => index.get(id) ?? -1;
+  // A copy of a part keeps its copy number on top of the part's place in the list.
+  const at = (id: number) => { const i = index.get(id % COPY_STEP); return i === undefined ? -1 : i + Math.floor(id / COPY_STEP) * COPY_STEP; };
   savedLayout = {
     options, shell, outer, height,
     layout: { ...result.layout, entries: result.layout.entries.map((e) => ({ ...e, partId: at(e.partId), under: e.under.map(at) })) },
@@ -857,10 +879,10 @@ let askedCompact = false;
 
 /** Show a project's saved arrangement again: cut it as it was, with no searching. */
 async function restoreLayout(saved: SavedLayout) {
-  if (!saved?.layout?.entries || saved.layout.entries.some((e) => !parts[e.partId])) return;
+  if (!saved?.layout?.entries || saved.layout.entries.some((e) => !parts[e.partId % COPY_STEP])) return;
   try {
     showProgress(0.02, 'Restoring the saved layout');
-    const id = (i: number) => parts[i].partId;
+    const id = (i: number) => parts[i % COPY_STEP].partId + Math.floor(i / COPY_STEP) * COPY_STEP;
     const layout: LayoutData = { ...saved.layout, entries: saved.layout.entries.map((e) => ({ ...e, partId: id(e.partId), under: e.under.map(id) })) };
     const result = await geo.tray(saved.options, saved.shell, showProgress, layout);
     const n = showResult(result, saved.shell, saved.outer, saved.height, ' (Saved layout.)');
@@ -1526,7 +1548,7 @@ function wrapSpec(c: CableSettings, self: number | null): CableSpec {
     wireD: c.d, totalLen: c.len, outerL, outerW, cornerR: Math.max(c.d / 2 + 0.5, Math.min(c.r, (Math.min(outerL, outerW) - c.d) / 2)), gap: DEFAULT_CABLE.gap,
     fit: 'fixed', place: 'auto', keepInside: true, avoid: wrapAvoid(c, self), thorough: wrapThorough, baseZ: place.base || undefined, flat: place.base > 0 && c.len < 2 * (outerL + outerW) - 4 * c.d - 4 * c.r, roomPad: traySettings.wall / 2 + 1,
     // What else has to go in the middle, each with its pocket's clearance and wall: the ends are laid to leave room for them.
-    roomFor: parts.filter((p) => !p.pinned && p.partId !== self).map((p) => [p.size[0] + traySettings.wall + 2 * traySettings.clearance + 2, p.size[1] + traySettings.wall + 2 * traySettings.clearance + 2] as [number, number]),
+    roomFor: parts.filter((p) => !p.pinned && p.partId !== self).flatMap((p) => Array.from({ length: p.qty }, () => p)).map((p) => [p.size[0] + traySettings.wall + 2 * traySettings.clearance + 2, p.size[1] + traySettings.wall + 2 * traySettings.clearance + 2] as [number, number]),
     climbR: Math.max(8, 1.3 * c.d), mirror: false, top: lead('top'), bottom: lead('bottom'),
   };
 }

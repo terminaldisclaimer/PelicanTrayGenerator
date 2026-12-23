@@ -90,6 +90,9 @@ export class GeometryClient {
   stackGap(partId: number, gap: number | null) {
     return this.call({ type: 'stackgap', partId, gap }).then((r) => r[0]);
   }
+  qty(partId: number, qty: number) {
+    return this.call({ type: 'qty', partId, qty }).then((r) => r[0]);
+  }
   stackable(partId: number, on: boolean) {
     return this.call({ type: 'stackable', partId, on }).then((r) => r[0]);
   }
