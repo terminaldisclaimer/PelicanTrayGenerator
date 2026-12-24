@@ -674,16 +674,12 @@ const shellOptions = (s: Pick<TraySettings, 'shellWall' | 'shellRim' | 'shellPlu
 function renderCaseExport(c: CaseInfo) {
   const list = $('#export-list');
   /** Turned, then stood on the bed. */
-  const bedded = (m: TriMesh, rot: [number, number, number] = [0, 0, 0], shift: [number, number] = [0, 0], name = m.name): TriMesh => {
-    const t = movedMesh(m, rot, [0, 0, 0], name);
-    let low = Infinity;
-    for (let i = 2; i < t.positions.length; i += 3) low = Math.min(low, t.positions[i]);
-    return movedMesh(t, [0, 0, 0], [shift[0], shift[1], -low], name);
-  };
-  const centred = (m: TriMesh): TriMesh => {
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (let i = 0; i < m.positions.length; i += 3) { x0 = Math.min(x0, m.positions[i]); x1 = Math.max(x1, m.positions[i]); y0 = Math.min(y0, m.positions[i + 1]); y1 = Math.max(y1, m.positions[i + 1]); }
-    return movedMesh(m, [0, 0, 0], [-(x0 + x1) / 2, -(y0 + y1) / 2, 0]);
+  /** Turned, then stood on the bed. With `at`, its middle is put there; without, it stays where it is over the bed. */
+  const bedded = (m: TriMesh, rot: [number, number, number] = [0, 0, 0], at: [number, number] | null = null, name = m.name): TriMesh => {
+    const t = movedMesh(m, rot, [0, 0, 0], name), p = t.positions;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, low = Infinity;
+    for (let i = 0; i < p.length; i += 3) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); low = Math.min(low, p[i + 2]); }
+    return movedMesh(t, [0, 0, 0], at ? [at[0] - (x0 + x1) / 2, at[1] - (y0 + y1) / 2, -low] : [0, 0, -low], name);
   };
   const file = (label: string, name: string, bodies: () => TriMesh[], primary = false) => {
     const b = document.createElement('button');
@@ -707,7 +703,7 @@ function renderCaseExport(c: CaseInfo) {
     file(`Download tub 3MF (tub + gasket${c.fused ? ` + insert${c.filler ? ' + filler' : ''}` : ''}, separate bodies)`, `case-tub-${tag}`, () => [c.tub, c.gasket, ...(c.fused ? [...inserts, ...(c.filler ? [c.filler] : [])] : [])], true),
     // The lid prints upside down, on its top.
     file('Download lid 3MF', `case-lid-${tag}`, () => [bedded(c.lid, [180, 0, 0])]),
-    file('Download latches + handle 3MF', `case-latches-handle-${tag}`, () => [bedded(centred(c.latches[0]), [0, 90, 0], [-25, 0]), bedded(centred(c.latches[1]), [0, 90, 0], [25, 0]), bedded(centred(c.handle), [90, 0, 0], [0, 50])]),
+    file('Download latches + handle 3MF', `case-latches-handle-${tag}`, () => [bedded(c.latches[0], [0, 90, 0], [-30, 0]), bedded(c.latches[1], [0, 90, 0], [30, 0]), bedded(c.handle, [90, 0, 0], [0, 45])]),
   ];
   if (!c.fused) {
     inserts.forEach((m, i) => out.push(file(`Download ${c.trays.length > 1 ? `insert ${i + 1}` : 'insert'} 3MF`, `case-insert${c.trays.length > 1 ? `-${i + 1}` : ''}-${tag}`, () => [bedded(m)])));
