@@ -30,6 +30,7 @@ export type WorkerRequest =
   /** Allow or forbid putting this part in a stack. */
   | { id: number; type: 'stackable'; partId: number; on: boolean }
   | { id: number; type: 'qty'; partId: number; qty: number }
+  | { id: number; type: 'case'; options: TrayOptions; kase: CaseRequest }
   /** Everything needed to rebuild the current parts later (for saving). */
   | { id: number; type: 'export' }
   /** Replace all parts with previously saved ones. */
@@ -135,6 +136,7 @@ export type WorkerResponse =
   | { id: number; type: 'suggestions'; list: Suggestion[]; tried: number }
   | { id: number; type: 'result'; parts: ParsedPart[] }
   | { id: number; type: 'tray'; tray: TrayInfo }
+  | { id: number; type: 'case'; kase: CaseInfo }
   | { id: number; type: 'saved'; parts: SavedPart[] }
   /** `expected` = a problem to explain to the user (e.g. parts do not fit), not a bug. */
   | { id: number; type: 'error'; message: string; expected?: boolean };
@@ -146,3 +148,38 @@ export type WorkerResponse =
 export const COPY_STEP = 1_000_000;
 /** Most of one part a tray set may hold. */
 export const MAX_QTY = 50;
+
+/** What to make when a case is asked for instead of a tray. */
+export interface CaseRequest {
+  /** Inside size (mm): worked out from the parts, or given. */
+  size: 'auto' | { l: number; w: number; h: number };
+  /** True: the insert is printed in the tub as part of it (no gap, nothing to lift out). False: a separate piece with a gap round it. */
+  fused: boolean;
+  /** What fills the lid: a flat pad, a pad cut to the top of each part, or nothing. */
+  lid: 'pad' | 'cut' | 'empty';
+  /** Cut to the parts: the least padding left between the top of a part and the inside of the lid (mm). */
+  minPad: number;
+  /** Gap all round a piece that lifts out (mm). */
+  fit: number;
+}
+/** A generated case with everything that goes in it, each piece where it sits when the case is shut (it stands on z = 0). */
+export interface CaseInfo {
+  size: { l: number; w: number; h: number };
+  /** True when the size was worked out from the parts. */
+  auto: boolean;
+  outside: { length: number; width: number; height: number };
+  fused: boolean;
+  /** The cutout inserts, bottom one first. */
+  trays: Tray[];
+  stacks: number;
+  parts: ParsedPart[];
+  tub: TriMesh; lid: TriMesh; gasket: TriMesh; latches: TriMesh[]; handle: TriMesh;
+  lidInsert: TriMesh | null;
+  filler: TriMesh | null;
+  /** Height of the seam between tub and lid above the bed. */
+  seam: number;
+  /** Things worth saying about how it came out. */
+  notes: string[];
+  /** For the picture: the soft pieces and the case with its lid open. */
+  view: { soft: TriMesh; hard: TriMesh };
+}

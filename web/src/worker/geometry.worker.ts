@@ -12,6 +12,7 @@ import { autoFingers, buildFromLayout, buildTrays, distinctPoses, planTrays, Tra
 import { buildShell, shellProblem, splitLiner } from '../geom/shell';
 import type { ParsedPart, PoseAction, Suggestion, WorkerRequest, WorkerResponse } from './protocol';
 import { COPY_STEP, MAX_QTY } from './protocol';
+import { buildCaseFor } from '../geom/caseBuild';
 
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -453,6 +454,20 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         { id: req.id, type: 'tray', tray: { trays: result.trays, stacks: result.stacks, layout: result.layout, length: req.options.length, width: req.options.width, parts: now, shells } },
         [...result.trays.map((t) => t.mesh.positions.buffer as ArrayBuffer), ...now.map((p) => p.mesh.positions.buffer as ArrayBuffer), ...(shells ?? []).map((s) => s.mesh.positions.buffer as ArrayBuffer)],
       );
+    } else if (req.type === 'case') {
+      const k = await initKernel(wasmUrl);
+      post({ id: req.id, type: 'progress', fraction: 0.01, label: 'Preparing parts' });
+      const list = await trayParts();
+      const built = buildCaseFor(k, list, req.options, req.kase, (fraction, label) => post({ id: req.id, type: 'progress', fraction, label }));
+      for (const t of built.trays)
+        for (const pl of t.placements) {
+          const s = parts.get(pl.partId % COPY_STEP)!;
+          if (!s.locked && pl.poseIndex >= 0) { s.poseIndex = pl.poseIndex; s.rotation = s.candidates[pl.poseIndex].rotation; }
+          pl.partId %= COPY_STEP; pl.under = pl.under.map((u) => u % COPY_STEP);
+        }
+      const now: ParsedPart[] = [];
+      for (const id of parts.keys()) now.push(await describe(id));
+      post({ id: req.id, type: 'case', kase: { ...built, parts: now } });
     } else if (req.type === 'suggest') {
       const r = await suggest(req.id, req.options);
       post({ id: req.id, type: 'suggestions', list: r.list, tried: r.tried });

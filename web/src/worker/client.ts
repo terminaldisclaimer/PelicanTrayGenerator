@@ -1,6 +1,6 @@
 import type { LayoutData, Side, TrayOptions } from '../geom/tray';
 import type { TriMesh } from '../mesh/types';
-import type { FileKind, ParsedPart, PoseAction, SavedPart, ShellRequest, Suggestion, TrayInfo, WorkerRequest, WorkerResponse } from './protocol';
+import type { CaseInfo, CaseRequest, FileKind, ParsedPart, PoseAction, SavedPart, ShellRequest, Suggestion, TrayInfo, WorkerRequest, WorkerResponse } from './protocol';
 
 type Progress = (fraction: number, label: string, suggestion?: Suggestion) => void;
 type Body = WorkerRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
@@ -26,6 +26,7 @@ export class GeometryClient {
         this.pending.delete(msg.id);
         if (msg.type === 'result') p.resolve(msg.parts);
         else if (msg.type === 'tray') p.resolve(msg.tray);
+        else if (msg.type === 'case') p.resolve(msg.kase);
         else if (msg.type === 'saved') p.resolve(msg.parts);
         else if (msg.type === 'suggestions') p.resolve({ list: msg.list, tried: msg.tried });
         else p.reject(new Error(msg.message));
@@ -104,6 +105,9 @@ export class GeometryClient {
   }
   suggest(options: TrayOptions, progress?: Progress) {
     return this.call<{ list: Suggestion[]; tried: number }>({ type: 'suggest', options }, [], progress);
+  }
+  kase(options: TrayOptions, kase: CaseRequest, progress?: Progress) {
+    return this.call<CaseInfo>({ type: 'case', options, kase }, [], progress);
   }
   tray(options: TrayOptions, shell: ShellRequest | null, progress?: Progress, layout?: LayoutData) {
     return this.call<TrayInfo>({ type: 'tray', options, shell, layout }, [], progress);

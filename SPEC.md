@@ -480,6 +480,41 @@ It follows the owner's Fusion 360 "SnakedWire" script.
 - **Space.** Workers KV allows 1 GB on the free plan. A nine-part project is
   about 0.8 MB, so 40 versions of it is about 32 MB.
 
+### 3.11 Case instead of tray
+
+The Trays tab has a **Make: Tray | Case** choice. Tray is everything above. Case makes a sealed
+rugged case round the parts, with the parts in a cutout insert inside it.
+
+**The case.** Tub, hinged lid, a gasket printed into a groove in the tub's rim, two latches and a
+folding handle, put together with eight 3 mm steel dowel pins (2 × 32, 4 × 30, 2 × 20 mm). The
+shapes and every dimension come from the "Parametric sealed rugged case" design (`geom/case.ts`):
+wall 3.2, floor and lid top 3, inside corner radius 10.8, 70% of the inside height in the tub and
+30% in the lid, gasket groove 3.2 × 3 with a 0.5 mm ridge on the lid. Only the inside size varies:
+length 190–300, width 100–230, height 85–160 mm. Left out of the drawing: the rounded corners of the
+lug and latch profiles and the 1.5 mm fillet on the handle's grip.
+
+**Size.** "Fit the parts" finds the smallest inside outline (10 mm steps) that the quick packing
+gets everything into as one layer, then sets the height from the depth the insert needs. "Set by
+hand" takes the three inside sizes. Parts that do not fit one layer, even in the largest case, are
+laid out as several inserts stacked in the tub; if they need more depth than the largest case has,
+that is an error.
+
+**Inside.** The insert is the same cutout tray the Tray mode makes, with the case's inside outline.
+It either lifts out (a gap all round, finger holes where there is room) or is printed into the tub
+(no gap, no finger holes; a separate body in the tub's file). When the smallest case is deeper than
+the parts need, a filler goes under the insert as its own piece, so it can be TPU or PETG. The
+insert's top is always level with the seam.
+
+**Lid.** A flat pad that fills the lid; or a pad cut to the parts, each part then standing up into
+the lid by half its height (less if the lid is shallow, so that the "least padding over a part" is
+kept); or nothing. With stacked inserts the lid gets a flat pad.
+
+**Files.** One 3MF per print job, each lying the way it prints: tub + gasket (+ insert and filler
+when printed in); lid, upside down; latches and handle; insert(s); filler; lid insert, cut side up.
+
+Not done: a saved layout for a case (it is generated again after a reload), and a cable coiled
+round the tray edge (set it to a compact coil first).
+
 ## 4. Export (Bambu H3C)
 - **STL**: one binary STL per tray, in mm.
 - **3MF** (built): one per tray. The tray and its shell are two separate

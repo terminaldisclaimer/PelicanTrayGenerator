@@ -2,7 +2,8 @@ import './style.css';
 import { Viewer, renderThumbnail } from './viewer';
 import { initSheet } from './ui/sheet';
 import { GeometryClient } from './worker/client';
-import type { Change, ParsedPart, FileKind, ShellRequest, Suggestion, TrayInfo } from './worker/protocol';
+import type { CaseInfo, CaseRequest, Change, ParsedPart, FileKind, ShellRequest, Suggestion, TrayInfo } from './worker/protocol';
+import { CASE_LIMITS, CASE_PINS, movedMesh } from './geom/case';
 import { COPY_STEP, MAX_QTY } from './worker/protocol';
 import { DEFAULT_LIFT, DEFAULT_TRAY, fingerCentre, SIDES, type LayoutData, type Side, type TrayOptions } from './geom/tray';
 import { DEFAULT_SHELL, shellExtraHeight, shellPitch, shellProblem, trayInsideShell, type Footprint, type ShellOptions } from './geom/shell';
@@ -183,7 +184,7 @@ function refresh(reframe = true) {
 /** Replace one part with the worker's updated version (after a pose/scale change). */
 async function update(p: PartState, job: Promise<ParsedPart>, reframe = false) {
   try {
-    const hadTray = !!tray;
+    const hadTray = !!tray || !!kase;
     const next = await job;
     parts = parts.map((q) => (q.partId === p.partId ? next : q));
     refresh(reframe);
@@ -370,7 +371,7 @@ function bodiesPanel(p: PartState): HTMLElement {
     if (!confirm(`Make each body of "${p.mesh.name}" its own part? They will then be laid out separately.`)) return;
     try {
       bodiesOpen = null;
-      const hadTray = !!tray;
+      const hadTray = !!tray || !!kase;
       parts = await geo.split(p.partId);
       refresh();
       if (hadTray) generateTray();
@@ -394,8 +395,8 @@ function renderList() {
       const meta = document.createElement('div');
       meta.className = 'meta';
       const pose = p.poseLocked ? 'pose locked' : 'pose may be turned to fit';
-      const placed = tray?.trays.flatMap((t) => t.placements).find((q) => q.partId === p.partId);
-      const above = tray?.trays.flatMap((t) => t.placements).some((q) => q.under.includes(p.partId));
+      const placed = (tray ?? kase)?.trays.flatMap((t) => t.placements).find((q) => q.partId === p.partId);
+      const above = (tray ?? kase)?.trays.flatMap((t) => t.placements).some((q) => q.under.includes(p.partId));
       const where = placed?.under.length ? ' · tucked under another part' : above ? ' · has a part beneath it' : '';
       meta.textContent = `${fmtDims(p.size, units)} · ${pose}${where}`;
       const actions = document.createElement('div');
@@ -567,6 +568,12 @@ interface TraySettings { length: number; width: number; height: number | null; g
 let traySettings: TraySettings = { length: 300, width: 200, height: null, gap: 1, depth: null, edge: 2, floor: 4, wall: DEFAULT_TRAY.wall, clearance: DEFAULT_TRAY.pocket.clearance, minFeature: 0, split: DEFAULT_TRAY.pocket.split, fingerDia: DEFAULT_TRAY.fingerDiameter, fingerExtra: 0, fingerSwept: true, stacking: true, stackGap: 0, lift: true, liftDia: DEFAULT_LIFT.diameter, liftSides: 'long', shell: true, shellWall: DEFAULT_SHELL.wall, shellRim: DEFAULT_SHELL.rim, shellPlug: DEFAULT_SHELL.plug, shellGap: DEFAULT_SHELL.gap, liner: false, linerThick: 6 };
 try { traySettings = { ...traySettings, ...JSON.parse(localStorage.getItem('tray') || '{}') }; } catch { /* ignore */ }
 let tray: TrayInfo | null = null;
+/** The case on screen, when a case was made instead of a tray. */
+let kase: CaseInfo | null = null;
+/** What the Trays tab makes, and how a case is made. */
+interface CaseSettings { on: boolean; auto: boolean; l: number; w: number; h: number; fused: boolean; lid: 'pad' | 'cut' | 'empty'; pad: number; fit: number }
+let caseSettings: CaseSettings = { on: false, auto: true, l: 210, w: 145, h: 95, fused: false, lid: 'pad', pad: 5, fit: 0.4 };
+try { caseSettings = { ...caseSettings, ...JSON.parse(localStorage.getItem('case') || '{}') }; } catch { /* ignore */ }
 /** Shell settings and outside footprint (tray + shell) used for the tray on screen; null = no shell. */
 let trayShell: ShellRequest | null = null;
 let showPartsInTray = true;
@@ -596,7 +603,7 @@ function fillTrayInputs() {
     if (traySettings.lift) traySettings.liftSides = b.dataset.lift as 'long' | 'short' | 'auto';
     document.querySelectorAll<HTMLButtonElement>('[data-lift]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
     $('#lift-rows').hidden = !traySettings.lift;
-    if (tray) generateTray();
+    if (tray || kase) generateTray();
   }),
 );
 
@@ -610,6 +617,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-stack]').forEach((b) => b.se
   $('#liner-row').hidden = !traySettings.liner;
   document.querySelectorAll<HTMLButtonElement>('[data-shell]').forEach((b) => b.setAttribute('aria-checked', String((b.dataset.shell === '1') === traySettings.shell)));
   $('#shell-rows').hidden = !traySettings.shell;
+  fillCaseInputs();
   document.querySelectorAll('.u').forEach((e) => (e.textContent = units));
 }
 
@@ -662,8 +670,58 @@ function readTrayInputs(): TraySettings | string {
 
 const shellOptions = (s: Pick<TraySettings, 'shellWall' | 'shellRim' | 'shellPlug' | 'shellGap'>): ShellOptions => ({ ...DEFAULT_SHELL, wall: s.shellWall, rim: s.shellRim, plug: s.shellPlug, gap: s.shellGap });
 
+/** A case's pieces as files, each lying the way it prints. */
+function renderCaseExport(c: CaseInfo) {
+  const list = $('#export-list');
+  /** Turned, then stood on the bed. */
+  const bedded = (m: TriMesh, rot: [number, number, number] = [0, 0, 0], shift: [number, number] = [0, 0], name = m.name): TriMesh => {
+    const t = movedMesh(m, rot, [0, 0, 0], name);
+    let low = Infinity;
+    for (let i = 2; i < t.positions.length; i += 3) low = Math.min(low, t.positions[i]);
+    return movedMesh(t, [0, 0, 0], [shift[0], shift[1], -low], name);
+  };
+  const centred = (m: TriMesh): TriMesh => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < m.positions.length; i += 3) { x0 = Math.min(x0, m.positions[i]); x1 = Math.max(x1, m.positions[i]); y0 = Math.min(y0, m.positions[i + 1]); y1 = Math.max(y1, m.positions[i + 1]); }
+    return movedMesh(m, [0, 0, 0], [-(x0 + x1) / 2, -(y0 + y1) / 2, 0]);
+  };
+  const file = (label: string, name: string, bodies: () => TriMesh[], primary = false) => {
+    const b = document.createElement('button');
+    b.className = primary ? 'btn primary wide' : 'btn wide';
+    b.textContent = label;
+    b.onclick = () => {
+      const url = URL.createObjectURL(new Blob([write3MF(bodies(), name) as Uint8Array<ArrayBuffer>], { type: 'model/3mf' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `${name}.3mf`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    };
+    return b;
+  };
+  const tag = `${Math.round(c.size.l)}x${Math.round(c.size.w)}x${Math.round(c.size.h)}`;
+  const inserts = c.trays.map((t, i) => ({ ...t.mesh, name: c.trays.length > 1 ? `insert ${i + 1}` : 'insert' }));
+  const out: HTMLButtonElement[] = [
+    // The tub stands on its floor; the gasket prints in its groove (and a fused insert in the tub) in the same job.
+    file(`Download tub 3MF (tub + gasket${c.fused ? ` + insert${c.filler ? ' + filler' : ''}` : ''}, separate bodies)`, `case-tub-${tag}`, () => [c.tub, c.gasket, ...(c.fused ? [...inserts, ...(c.filler ? [c.filler] : [])] : [])], true),
+    // The lid prints upside down, on its top.
+    file('Download lid 3MF', `case-lid-${tag}`, () => [bedded(c.lid, [180, 0, 0])]),
+    file('Download latches + handle 3MF', `case-latches-handle-${tag}`, () => [bedded(centred(c.latches[0]), [0, 90, 0], [-25, 0]), bedded(centred(c.latches[1]), [0, 90, 0], [25, 0]), bedded(centred(c.handle), [90, 0, 0], [0, 50])]),
+  ];
+  if (!c.fused) {
+    inserts.forEach((m, i) => out.push(file(`Download ${c.trays.length > 1 ? `insert ${i + 1}` : 'insert'} 3MF`, `case-insert${c.trays.length > 1 ? `-${i + 1}` : ''}-${tag}`, () => [bedded(m)])));
+    if (c.filler) out.push(file('Download filler 3MF', `case-filler-${tag}`, () => [bedded(c.filler!)]));
+  }
+  // The lid insert prints with its cut side up.
+  if (c.lidInsert) out.push(file('Download lid insert 3MF', `case-lid-insert-${tag}`, () => [bedded(c.lidInsert!, [180, 0, 0])]));
+  list.replaceChildren(...out);
+  $('#export-status').textContent = `Case ${Math.round(c.size.l)} × ${Math.round(c.size.w)} × ${Math.round(c.size.h)} mm inside. Tub and lid in PETG (4 walls, 20% infill); gasket and inserts in TPU; latches and handle in PETG (4 walls, 50–60% infill). The tub with its hinges and lugs is about ${Math.round(c.outside.length)} × ${Math.round(c.outside.width)} mm on the bed.`;
+}
+
 function renderExport() {
   const list = $('#export-list');
+  if (kase) { renderCaseExport(kase); return; }
   if (!tray) {
     list.replaceChildren();
     $('#export-status').textContent = 'Generate a tray first (Trays tab).';
@@ -727,17 +785,19 @@ function renderExport() {
 
 function clearTray() {
   if (!restoring) savedLayout = null; // the arrangement no longer matches the parts
-  if (!tray) return;
+  if (!tray && !kase) return;
   tray = null;
+  kase = null;
   viewer.setTrays(null);
   $('#tray-view-row').hidden = true;
   $('#tray-harder').hidden = true;
   $('#tray-suggest').hidden = true;
-  $('#tray-status').textContent = 'Parts changed — generate the tray again.';
+  $('#tray-status').textContent = caseSettings.on ? 'Parts changed — generate the case again.' : 'Parts changed — generate the tray again.';
   renderExport();
 }
 
 function showTray() {
+  if (kase) { viewer.setTrays([{ mesh: kase.view.soft, shell: kase.view.hard, placements: kase.trays.flatMap((t) => t.placements) }], kase.outside.width, parts, showPartsInTray); return; }
   const info = tray;
   if (info) viewer.setTrays(info.trays.map((t, i) => ({ ...t, shell: info.shells?.[i].mesh })), trayShell?.outer.width ?? info.width, parts, showPartsInTray);
 }
@@ -825,7 +885,102 @@ function rememberLayout(result: TrayInfo, options: TrayOptions, shell: SavedLayo
   scheduleSave();
 }
 
+/** The case settings as typed, or a message saying what is wrong. */
+function readCaseInputs(): CaseRequest | string {
+  const v = (id: string) => parseFloat(num(id).value.replace(',', '.'));
+  const c = caseSettings;
+  if (!c.auto) {
+    const l = v('#case-l'), w = v('#case-w'), h = v('#case-h');
+    const check = (x: number, [lo, hi]: readonly [number, number], what: string) => (!(x >= lo && x <= hi) ? `Case inside ${what} must be between ${lo} and ${hi} mm.` : null);
+    const wrong = check(l, CASE_LIMITS.l, 'length') ?? check(w, CASE_LIMITS.w, 'width') ?? check(h, CASE_LIMITS.h, 'height');
+    if (wrong) return wrong;
+    c.l = l; c.w = w; c.h = h;
+  }
+  const fit = v('#case-fit'), pad = v('#case-pad');
+  if (!c.fused) { if (!(fit >= 0 && fit <= 3)) return 'The gap round a piece that lifts out must be between 0 and 3 mm.'; c.fit = fit; }
+  if (c.lid === 'cut') { if (!(pad >= 1 && pad <= 20)) return 'The least padding over a part must be between 1 and 20 mm.'; c.pad = pad; }
+  try { localStorage.setItem('case', JSON.stringify(c)); } catch { /* private mode */ }
+  return { size: c.auto ? 'auto' : { l: c.l, w: c.w, h: c.h }, fused: c.fused, lid: c.lid, minPad: c.pad, fit: c.fit };
+}
+
+function fillCaseInputs() {
+  const c = caseSettings;
+  document.querySelectorAll<HTMLButtonElement>('[data-make]').forEach((b) => b.setAttribute('aria-checked', String((b.dataset.make === 'case') === c.on)));
+  document.querySelectorAll<HTMLButtonElement>('[data-csize]').forEach((b) => b.setAttribute('aria-checked', String((b.dataset.csize === 'auto') === c.auto)));
+  document.querySelectorAll<HTMLButtonElement>('[data-cfused]').forEach((b) => b.setAttribute('aria-checked', String((b.dataset.cfused === '1') === c.fused)));
+  document.querySelectorAll<HTMLButtonElement>('[data-clid]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.clid === c.lid)));
+  num('#case-l').value = String(c.l); num('#case-w').value = String(c.w); num('#case-h').value = String(c.h);
+  num('#case-fit').value = String(c.fit); num('#case-pad').value = String(c.pad);
+  $('#case-rows').hidden = !c.on;
+  $('#tray-only-size').hidden = c.on;
+  $('#tray-only-shell').hidden = c.on;
+  // A loose insert gets finger holes to lift it by; one printed into the tub has none.
+  $('#lift-rows').hidden = c.on ? c.fused : !traySettings.lift;
+  $('#case-size-rows').hidden = c.auto;
+  $('#case-fit-row').hidden = c.fused;
+  $('#case-pad-row').hidden = c.lid !== 'cut';
+  $('#tray-build').textContent = c.on ? 'Generate case' : 'Generate tray';
+  if (c.on) { $('#tray-harder').hidden = true; $('#tray-suggest').hidden = true; }
+}
+{
+  const pick = (sel: string, set: (b: HTMLButtonElement) => void) => document.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => b.addEventListener('click', () => {
+    set(b);
+    try { localStorage.setItem('case', JSON.stringify(caseSettings)); } catch { /* private mode */ }
+    scheduleSave();
+    fillCaseInputs();
+    if (sel === '[data-make]') { clearTray(); $('#tray-status').textContent = caseSettings.on ? 'Set how the case should be made, then generate.' : 'Enter the inside size of your case, then generate.'; }
+    else if (kase) generateTray();
+  }));
+  pick('[data-make]', (b) => { caseSettings.on = b.dataset.make === 'case'; });
+  pick('[data-csize]', (b) => { caseSettings.auto = b.dataset.csize === 'auto'; });
+  pick('[data-cfused]', (b) => { caseSettings.fused = b.dataset.cfused === '1'; });
+  pick('[data-clid]', (b) => { caseSettings.lid = b.dataset.clid as CaseSettings['lid']; });
+  for (const id of ['#case-l', '#case-w', '#case-h', '#case-fit', '#case-pad']) num(id).addEventListener('change', () => { if (kase) generateTray(); });
+}
+
+async function generateCase() {
+  const req = trayRequest('normal');
+  if (typeof req === 'string') { $('#tray-status').textContent = req; return; }
+  const how = readCaseInputs();
+  if (typeof how === 'string') { $('#tray-status').textContent = how; return; }
+  scheduleSave();
+  const btn = $<HTMLButtonElement>('#tray-build');
+  btn.disabled = true;
+  try {
+    showProgress(0.02, 'Generating case');
+    // The insert's finger holes go wherever there is room; the tray-only settings (size, shell, depth) do not apply.
+    const options: TrayOptions = { ...req.options, depth: null, maxDepth: null, lift: { ...DEFAULT_LIFT, diameter: req.s.liftDia, sides: 'auto' } };
+    const result = await geo.kase(options, how, showProgress);
+    savedLayout = null;
+    trayShell = null;
+    parts = result.parts;
+    picker = null;
+    tray = null;
+    kase = result;
+    renderList();
+    showTray();
+    $('#tray-view-row').hidden = false;
+    $('#tray-harder').hidden = true;
+    $('#tray-suggest').hidden = true;
+    const { size: z, outside: o } = result, count = result.trays.reduce((n, t) => n + t.placements.length, 0);
+    const mm = (v: number) => (Math.round(v * 10) / 10).toString();
+    $('#tray-status').textContent =
+      `Case ${mm(z.l)} × ${mm(z.w)} × ${mm(z.h)} mm inside (${result.auto ? 'worked out from the parts' : 'as set'}), about ${mm(o.length)} × ${mm(o.width)} × ${mm(o.height)} mm outside. ` +
+      `${result.trays.length === 1 ? 'One insert' : `${result.trays.length} stacked inserts`} with ${count} pocket${count === 1 ? '' : 's'}, ${result.fused ? 'printed into the tub' : 'lifting out'}; ` +
+      `${result.lidInsert ? 'an insert in the lid' : 'nothing in the lid'}${result.filler ? '; a filler under the insert' : ''}. ` +
+      (result.notes.length ? result.notes.join(' ') + ' ' : '') +
+      `To put it together: ${CASE_PINS.reduce((n, p) => n + p[1], 0)} steel dowel pins 3 mm (${CASE_PINS.map(([len, n]) => `${n} × ${len} mm`).join(', ')}). The latch pull, the seal and the pin fits of this case design have not been tried on a print yet.`;
+    renderExport();
+  } catch (e) {
+    $('#tray-status').textContent = e instanceof Error ? e.message : String(e);
+  } finally {
+    hideProgress();
+    btn.disabled = false;
+  }
+}
+
 async function generateTray(effort: Effort = lastEffort) {
+  if (caseSettings.on) return generateCase();
   const req = trayRequest(effort);
   if (typeof req === 'string') { $('#tray-status').textContent = req; return; }
   const { s, shell, outer, options } = req;
@@ -1004,7 +1159,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-stack]').forEach((b) =>
   b.addEventListener('click', () => {
     traySettings.stacking = b.dataset.stack === '1';
     document.querySelectorAll<HTMLButtonElement>('[data-stack]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
-    if (tray) generateTray();
+    if (tray || kase) generateTray();
   }),
 );
 
@@ -1013,7 +1168,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-liner]').forEach((b) =>
     traySettings.liner = b.dataset.liner === '1';
     document.querySelectorAll<HTMLButtonElement>('[data-liner]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
     $('#liner-row').hidden = !traySettings.liner;
-    if (tray) generateTray();
+    if (tray || kase) generateTray();
   }),
 );
 
@@ -1022,7 +1177,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-shell]').forEach((b) =>
     traySettings.shell = b.dataset.shell === '1';
     document.querySelectorAll<HTMLButtonElement>('[data-shell]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
     $('#shell-rows').hidden = !traySettings.shell;
-    if (tray) generateTray();
+    if (tray || kase) generateTray();
   }),
 );
 
@@ -1030,7 +1185,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-swept]').forEach((b) =>
   b.addEventListener('click', () => {
     traySettings.fingerSwept = b.dataset.swept === '1';
     document.querySelectorAll<HTMLButtonElement>('[data-swept]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
-    if (tray) generateTray();
+    if (tray || kase) generateTray();
   }),
 );
 
@@ -1081,7 +1236,7 @@ async function uploadProject(version = false) {
 async function saveNow(uploadNow = false, version = false) {
   try {
     const saved = await geo.exportParts();
-    const project: Project = { name: projectName, id: projectId, savedAt: new Date().toISOString(), settings: { ...traySettings }, parts: saved, layout: savedLayout ?? undefined };
+    const project: Project = { name: projectName, id: projectId, savedAt: new Date().toISOString(), settings: { ...traySettings, kase: { ...caseSettings } }, parts: saved, layout: savedLayout ?? undefined };
     await saveProject(project);
     lastProject = project;
     try { localStorage.setItem('project', projectName); } catch { /* private mode */ }
@@ -1108,6 +1263,7 @@ async function showProject(p: Project, name: string, note: string) {
     projectId = p.id || newProjectId(); // saves from before projects had ids get one now
     try { localStorage.setItem('project', projectName); } catch { /* private mode */ }
     traySettings = { ...traySettings, ...(p.settings as Partial<TraySettings>) };
+    { const k2 = (p.settings as { kase?: Partial<CaseSettings> }).kase; caseSettings = k2 ? { ...caseSettings, ...k2 } : { ...caseSettings, on: false }; delete (traySettings as unknown as { kase?: unknown }).kase; fillCaseInputs(); }
     fillTrayInputs();
     picker = null; fingerOpen = null;
     if (p.parts.length) showProgress(0.02, `Opening “${projectName}”`);
@@ -1957,7 +2113,7 @@ async function buildCableOnce() {
     for (const n of used) bodies.push(placeConnector(turned[n]!.useBack && turned[n]!.back ? turned[n]!.back! : turned[n]!.o, solved.ends[n], turned[n]!.name));
     const name = `Cable ${fmtLen(c.d, units)} × ${fmtLen(c.len, units)} ${units}${used.length ? ` (${used.map((n) => turned[n]!.name).join(' + ')})` : ''}`;
     const replace = cablePartId !== null && parts.some((p) => p.partId === cablePartId) ? cablePartId : undefined;
-    const hadTray = !!tray;
+    const hadTray = !!tray || !!kase;
     const part = await geo.cable(name, bodies, replace, JSON.parse(JSON.stringify(c)), (fr, label) => showProgress(fr, label), c.wrap);
     parts = replace === undefined ? [...parts, part] : parts.map((p) => (p.partId === replace ? part : p));
     cablePartId = part.partId;

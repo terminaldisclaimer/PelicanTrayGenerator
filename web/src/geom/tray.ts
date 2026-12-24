@@ -49,6 +49,8 @@ export interface TrayOptions {
    * from several starting points (slow). Both are repeatable.
    */
   searchEffort?: 'normal' | 'thorough' | 'hard';
+  /** Only the quick side-by-side packing: no whole-layout search and no deeper tries. For asking "would this size do?" many times. */
+  packOnly?: boolean;
   /** Diagnostic: smallest rule violation the search reached (grid cells), per search run. */
   searchReport?: (violationCells: number, maxDepth: number) => void;
   /** Step for spinning parts about Z when packing (degrees; default 15). */
@@ -282,7 +284,7 @@ export function planTrays(k: ManifoldToplevel, parts: TrayPart[], o: TrayOptions
 
 function planBest(k: ManifoldToplevel, parts: TrayPart[], o: TrayOptions, onProgress?: (fraction: number, label: string) => void): Plan {
   const first = buildOnce(k, parts, o, null, onProgress);
-  if (first.trayDepths.length <= 1 || o.depth !== null) return first;
+  if (first.trayDepths.length <= 1 || o.depth !== null || o.packOnly) return first;
 
   // More than one tray at the depth the deepest part needs. Step the depth up
   // through the next deeper orientations of any part — to the case height if
@@ -448,7 +450,7 @@ function buildOnce(k: ManifoldToplevel, parts: TrayPart[], o: TrayOptions, depth
     // ---- 3. If that needs more than one tray: search whole layouts ----
     // Pose, angle, position and level (on the surface, or sunk under others) of
     // every part are searched together for a layout that fits one tray.
-    if (packed.trays.length > 1 || leftOver) {
+    if ((packed.trays.length > 1 || leftOver) && !o.packOnly) {
       onProgress?.(0.12, o.stacking ? 'Searching for a one-tray layout (stacking allowed)' : 'Searching for a one-tray layout');
       const start = new Map(packed.placements.filter((p) => p.tray === 0).map((p) => [p.id, p]));
       const annealItems: Parameters<typeof anneal>[0] = units.map((u) => {

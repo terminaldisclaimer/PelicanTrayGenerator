@@ -123,11 +123,52 @@
           </section>
         </div>
         <div class="panel" data-panel="trays" hidden>
+          <div class="row">
+            <span>Make</span>
+            <div class="seg" role="radiogroup" aria-label="What to make">
+              <button role="radio" data-make="tray" aria-checked="true">Tray</button>
+              <button role="radio" data-make="case" aria-checked="false">Case</button>
+            </div>
+          </div>
+          <div id="case-rows" hidden>
+            <p class="muted small">A sealed case built round the parts: tub, hinged lid, printed-in gasket, two latches and a folding handle, with a cutout insert inside. It is pinned together with eight 3 mm steel dowel pins.</p>
+            <div class="row">
+              <span>Case size</span>
+              <div class="seg" role="radiogroup" aria-label="Case size">
+                <button role="radio" data-csize="auto" aria-checked="true">Fit the parts</button>
+                <button role="radio" data-csize="hand" aria-checked="false">Set by hand</button>
+              </div>
+            </div>
+            <div id="case-size-rows" hidden>
+              <label class="row"><span>Inside length, 190 to 300 (mm)</span><input class="num" id="case-l" inputmode="decimal" autocomplete="off" /></label>
+              <label class="row"><span>Inside width, 100 to 230 (mm)</span><input class="num" id="case-w" inputmode="decimal" autocomplete="off" /></label>
+              <label class="row"><span>Inside height, tub plus lid, 85 to 160 (mm)</span><input class="num" id="case-h" inputmode="decimal" autocomplete="off" /></label>
+            </div>
+            <div class="row">
+              <span>Insert</span>
+              <div class="seg" role="radiogroup" aria-label="Insert">
+                <button role="radio" data-cfused="0" aria-checked="true">Lifts out</button>
+                <button role="radio" data-cfused="1" aria-checked="false">Printed into the tub</button>
+              </div>
+            </div>
+            <label class="row" id="case-fit-row"><span>Gap round a piece that lifts out (mm)</span><input class="num" id="case-fit" inputmode="decimal" autocomplete="off" /></label>
+            <div class="row">
+              <span>Inside the lid</span>
+              <div class="seg" role="radiogroup" aria-label="Inside the lid">
+                <button role="radio" data-clid="pad" aria-checked="true">Flat pad</button>
+                <button role="radio" data-clid="cut" aria-checked="false">Cut to the parts</button>
+                <button role="radio" data-clid="empty" aria-checked="false">Empty</button>
+              </div>
+            </div>
+            <label class="row" id="case-pad-row" hidden><span>Least padding over a part (mm)</span><input class="num" id="case-pad" inputmode="decimal" autocomplete="off" /></label>
+          </div>
+          <div id="tray-only-size">
           <label class="row"><span>Case inside length (<span class="u">mm</span>)</span><input class="num" id="tray-length" inputmode="decimal" autocomplete="off" /></label>
           <label class="row"><span>Case inside width (<span class="u">mm</span>)</span><input class="num" id="tray-width" inputmode="decimal" autocomplete="off" /></label>
           <label class="row"><span>Case inside height (<span class="u">mm</span>)</span><input class="num" id="tray-height" inputmode="decimal" autocomplete="off" placeholder="no limit" /></label>
           <label class="row"><span>Gap to case wall, per side (<span class="u">mm</span>)</span><input class="num" id="tray-gap" inputmode="decimal" autocomplete="off" /></label>
           <label class="row"><span>Tray depth (<span class="u">mm</span>)</span><input class="num" id="tray-depth" inputmode="decimal" autocomplete="off" placeholder="auto" /></label>
+          </div>
           <label class="row"><span>Minimum tray thickness at the edge (<span class="u">mm</span>)</span><input class="num" id="tray-edge" inputmode="decimal" autocomplete="off" /></label>
           <label class="row"><span>Floor under the deepest pocket (<span class="u">mm</span>)</span><input class="num" id="tray-floor" inputmode="decimal" autocomplete="off" /></label>
           <label class="row"><span>Wall between pockets (<span class="u">mm</span>)</span><input class="num" id="tray-wall" inputmode="decimal" autocomplete="off" /></label>
@@ -150,6 +191,7 @@
               <button role="radio" data-stack="0" aria-checked="false">Off</button>
             </div>
           </div>
+          <div id="tray-only-shell">
           <div class="row">
             <span>Rigid shell around the tray (PLA / PETG)</span>
             <div class="seg" role="radiogroup" aria-label="Rigid shell around the tray">
@@ -179,6 +221,7 @@
               <button role="radio" data-lift="auto" aria-checked="false">Where they fit</button>
               <button role="radio" data-lift="off" aria-checked="false">Off</button>
             </div>
+          </div>
           </div>
           <div id="lift-rows">
             <label class="row"><span>Lift-out finger hole diameter (<span class="u">mm</span>)</span><input class="num" id="tray-lift-dia" inputmode="decimal" autocomplete="off" /></label>
