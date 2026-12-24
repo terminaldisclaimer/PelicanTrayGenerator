@@ -490,8 +490,9 @@ folding handle, put together with eight 3 mm steel dowel pins (2 × 32, 4 × 30,
 shapes and every dimension come from the "Parametric sealed rugged case" design (`geom/case.ts`):
 wall 3.2, floor and lid top 3, inside corner radius 10.8, 70% of the inside height in the tub and
 30% in the lid, gasket groove 3.2 × 3 with a 0.5 mm ridge on the lid. Only the inside size varies:
-length 190–300, width 100–230, height 85–160 mm. Left out of the drawing: the rounded corners of the
-lug and latch profiles and the 1.5 mm fillet on the handle's grip.
+length 190–300, width 100–230, height 85–160 mm. Curves are drawn as short straight steps (48 to a
+circle; the 1.5 mm rounding of the handle's grip in 8 steps). The design's adjustable latch width,
+gasket squeeze and gasket height are fixed at its defaults (20, 0.5 and 3 mm).
 
 **Size.** "Fit the parts" finds the smallest inside outline (10 mm steps) that the quick packing
 gets everything into as one layer, then sets the height from the depth the insert needs. "Set by

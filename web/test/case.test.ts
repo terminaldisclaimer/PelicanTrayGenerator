@@ -71,6 +71,26 @@ const overlap = (a: TriMesh, b: TriMesh) => { const x = toManifold(k, a)!, y = t
 /** A part as it lies in the finished case. */
 const placedPart = (m: TriMesh, pl: { angle: number; x: number; y: number; z: number }) => { const p = posePart(k, m, IDENTITY); const s = toManifold(k, p.mesh)!; const t = s.rotate([0, 0, pl.angle]).translate(pl.x, pl.y, pl.z); const out = t.getMesh(); const pos = new Float32Array(out.triVerts.length * 3); for (let i = 0; i < out.triVerts.length; i++) for (let c2 = 0; c2 < 3; c2++) pos[i * 3 + c2] = out.vertProperties[out.triVerts[i] * out.numProp + c2]; s.delete(); t.delete(); return { name: 'placed', positions: pos } as TriMesh; };
 
+describe('the case as drawn', () => {
+  it('rounds the lug, latch and grip corners the design rounds', () => {
+    const s: CaseSize = { l: 210, w: 145, h: 95 }, c = buildCase(k, s);
+    // No sharp outer corner is left on the latch's hook: the tip at (-9.5, -26) is rounded back by its 1 mm radius.
+    const lb = meshBounds(c.latches[0]), ya = (s.w + 6.4) / 2 + 5;
+    expect(lb.min[1]).toBeGreaterThan(-ya - 5.5 - 9.5 + 0.05);
+    // Handle: the opening is wider at each face than in the middle of the bail's thickness (the 1.5 mm soft edge).
+    const h = toManifold(k, c.handle)!, zc = c.seam - 19;
+    const face = h.slice(zc - 20).area(), bb = h.boundingBox();
+    h.delete();
+    expect(bb.max[1] - bb.min[1]).toBeCloseTo(8, 3);
+    expect(face).toBeGreaterThan(0);
+    const grip = Math.min(90, s.l - 124);
+    // At a height through the arms only, the two arms are 7 x 8 less the rounding on their inner edges.
+    expect(face).toBeLessThan(2 * 7 * 8 - 0.5);
+    expect(face).toBeGreaterThan(2 * 7 * 8 - 4 * 1.5 * 1.5);
+    expect(grip).toBe(86);
+  });
+});
+
 describe('a case sized to its parts', () => {
   it('small parts get the smallest case, a filler under the insert and a flat pad in the lid', () => {
     const a = boxMesh(60, 30, 20, 'a'), b = boxMesh(40, 25, 12, 'b');

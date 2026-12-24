@@ -64,6 +64,32 @@ function tools(k: ManifoldToplevel, keep: Keep) {
   const loft = (a: CrossSection, z0: number, b: CrossSection, z1: number): Manifold => keep(M.hull([up(a, z0, 0.001), up(b, z1 - 0.001, 0.001)]));
   /** Plain rectangles pushed up from z0. */
   const blocks = (w: number, d: number, at: [number, number][], z0: number, h: number): Manifold[] => at.map(([x, y]) => keep(keep(M.cube([w, d, h], false)).translate(x - w / 2, y - d / 2, z0)));
+  /** The same outline with each corner rounded to its radius (0 leaves it sharp), as the design's `corner:` lists give them. */
+  const rounded = (pts: [number, number][], radii: number[]): [number, number][] => {
+    const out: [number, number][] = [], n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+      const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+      const u1 = [(a[0] - p[0]) / la, (a[1] - p[1]) / la], u2 = [(b[0] - p[0]) / lb, (b[1] - p[1]) / lb];
+      const phi = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1])));
+      let r = radii[i] ?? 0;
+      if (!(r > 0) || phi < 1e-3 || phi > Math.PI - 1e-3) { out.push(p); continue; }
+      // No rounding may eat more than half of either side it joins.
+      let t = r / Math.tan(phi / 2);
+      const most = 0.49 * Math.min(la, lb);
+      if (t > most) { t = most; r = t * Math.tan(phi / 2); }
+      const bx = u1[0] + u2[0], by = u1[1] + u2[1], bl = Math.hypot(bx, by), d = r / Math.sin(phi / 2);
+      const c = [p[0] + (bx / bl) * d, p[1] + (by / bl) * d];
+      const s0 = [p[0] + u1[0] * t, p[1] + u1[1] * t], s1 = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+      const a0 = Math.atan2(s0[1] - c[1], s0[0] - c[0]);
+      let sweep = Math.atan2(s1[1] - c[1], s1[0] - c[0]) - a0;
+      while (sweep > Math.PI) sweep -= 2 * Math.PI;
+      while (sweep < -Math.PI) sweep += 2 * Math.PI;
+      const steps = Math.max(3, Math.ceil(Math.abs(sweep) / (Math.PI / 16)));
+      for (let k2 = 0; k2 <= steps; k2++) { const ang = a0 + (sweep * k2) / steps; out.push([c[0] + r * Math.cos(ang), c[1] + r * Math.sin(ang)]); }
+    }
+    return out;
+  };
   /** A side profile, drawn as (y, z) points, pushed along x from x0 by len. */
   const side = (pts: [number, number][], x0: number, len: number): Manifold => {
     let area = 0;
@@ -76,7 +102,7 @@ function tools(k: ManifoldToplevel, keep: Keep) {
   const rod = (d: number, y: number, z: number, x0: number, x1: number): Manifold => keep(keep(keep(M.cylinder(x1 - x0, d / 2, d / 2, 48)).rotate([0, 90, 0])).translate(x0, y, z));
   const all = (list: Manifold[]): Manifold => keep(M.union(list));
   const mirrorX = (m: Manifold): Manifold => keep(m.mirror([1, 0, 0]));
-  return { rrect, ring, up, loft, blocks, side, rod, all, mirrorX };
+  return { rrect, ring, up, loft, blocks, side, rod, all, mirrorX, rounded };
 }
 
 /**
@@ -87,7 +113,7 @@ export function buildCase(k: ManifoldToplevel, s: CaseSize, squeeze = 0.5): Case
   const trash: { delete(): void }[] = [];
   const keep: Keep = (x) => { trash.push(x); return x; };
   try {
-    const { rrect, ring, up, loft, blocks, side, rod, all, mirrorX } = tools(k, keep);
+    const { rrect, ring, up, loft, blocks, side, rod, all, mirrorX, rounded } = tools(k, keep);
     const lo = s.l + 2 * WALL, wo = s.w + 2 * WALL, th = FLOOR + s.h * TUB_SHARE, ya = wo / 2 + BAND_OUT;
     const lx = s.l / 2 - 26, hx = s.l / 2 - 40, gripW = Math.min(90, s.l - 124), zc = th - 19;
     const outline = rrect(lo, wo, R_OUT), bandOutline = rrect(lo + 2 * BAND_OUT, wo + 2 * BAND_OUT, R_OUT + BAND_OUT);
@@ -110,7 +136,7 @@ export function buildCase(k: ManifoldToplevel, s: CaseSize, squeeze = 0.5): Case
     const pivotLug = side([[-wo / 2 + 1, zc - 15], [-wo / 2 - 9, zc - 5], [-wo / 2 - 9, th - 13], [-wo / 2 + 1, th - 13]], gripW / 2 - 4.2, 4);
     tubAdd.push(pivotLug, mirrorX(pivotLug));
     // Latch pin lugs: each latch hooks a steel pin held between two plates.
-    const catchProfile: [number, number][] = [[-wo / 2 + 1, th - 33], [-ya - 9.5, th - 13], [-ya - 9.5, th - 5], [-wo / 2 + 1, th - 5]];
+    const catchProfile = rounded([[-wo / 2 + 1, th - 33], [-ya - 9.5, th - 13], [-ya - 9.5, th - 5], [-wo / 2 + 1, th - 5]], [0, 3, 3, 0]);
     for (const x0 of [lx + 10.3, lx - 14.8, -lx + 10.3, -lx - 14.8]) tubAdd.push(side(catchProfile, x0, 4.5));
     // Hinge knuckles at the back, two per hinge.
     const web: [number, number][] = [[wo / 2 - 1, th - 17], [ya + 9.5, th - 1], [ya + 9.5, th], [wo / 2 - 1, th]];
@@ -140,7 +166,7 @@ export function buildCase(k: ManifoldToplevel, s: CaseSize, squeeze = 0.5): Case
       up(ring(s.l + 2 * GC, s.w + 2 * GC, CASE_INNER_RADIUS + GC, 0.8), -squeeze, squeeze + 0.01),
     ];
     if (lh - BAND_H - 1 > 0.5) lidAdd.push(...blocks(4, 6, ribsAt, BAND_H - 1, lh - BAND_H - 1), ...blocks(6, 4, backsAt, BAND_H - 1, lh - BAND_H - 1));
-    const latchProfile: [number, number][] = [[-ya - 10, 2.5], [-ya - 10, 11.5], [-wo / 2 + 1, 27.5], [-wo / 2 + 1, 2.5]];
+    const latchProfile = rounded([[-ya - 10, 2.5], [-ya - 10, 11.5], [-wo / 2 + 1, 27.5], [-wo / 2 + 1, 2.5]], [3, 3, 0, 0]);
     for (const x0 of [lx + 10.3, lx - 14.8, -lx + 10.3, -lx - 14.8]) lidAdd.push(side(latchProfile, x0, 4.5));
     // One knuckle per hinge, between the tub's two, with a heel that stops the lid just past upright.
     const lidWeb: [number, number][] = [[wo / 2 - 1, 17], [ya + 9.5, 1], [ya + 9.5, 0], [wo / 2 - 1, 0]];
@@ -153,7 +179,7 @@ export function buildCase(k: ManifoldToplevel, s: CaseSize, squeeze = 0.5): Case
 
     // ---- Latch: pivot barrel, strap, and a cam lip that draws the lid down under the tub's pin ----
     const drop = 16;
-    const strap: [number, number][] = [[-5.5, 2], [-5.5, -drop - 4], [-9.5, -drop - 10], [-7.5, -drop - 11.5], [-2.5, -drop - 6], [4.5, -drop - 5.5], [4.5, -drop - 2.6], [0.5, -drop - 1.5], [-2.5, -drop - 1.5], [-2.5, 2]];
+    const strap = rounded([[-5.5, 2], [-5.5, -drop - 4], [-9.5, -drop - 10], [-7.5, -drop - 11.5], [-2.5, -drop - 6], [4.5, -drop - 5.5], [4.5, -drop - 2.6], [0.5, -drop - 1.5], [-2.5, -drop - 1.5], [-2.5, 2]], [1, 3, 1, 1, 2, 1, 0.6, 0, 0.6, 0]);
     const latch0 = keep(all([side(strap, -10, 20), rod(9, 0, 0, -10, 10)]).subtract(rod(FREE_D, 0, 0, -11, 11)));
     const latchAt = (x: number) => keep(latch0.translate(x, -ya - 5.5, th + 7));
 
@@ -162,7 +188,16 @@ export function buildCase(k: ManifoldToplevel, s: CaseSize, squeeze = 0.5): Case
     const bar = keep(k.Manifold.hull([rod(8, 0, 0, -hw, hw), rod(8, 0, -arm - 2, -hw, hw)]));
     // The opening for the hand (it runs out of the top, leaving two arms and the grip).
     const openC = (16 - arm) / 2, openH = arm + 4;
-    const opening = keep(keep(keep(rrect(gripW, openH, 5).extrude(20)).rotate([90, 0, 0])).translate(0, 10, openC));
+    const hole = rrect(gripW, openH, 5);
+    const slice = (cs: CrossSection, y0: number, y1: number) => keep(keep(keep(cs.extrude(y1 - y0)).rotate([90, 0, 0])).translate(0, y1, openC));
+    // Soft edges where the fingers wrap the grip: the opening's rim is rounded 1.5 mm on both faces, cut here in thin steps.
+    const soft = 1.5, steps = 8, cutters: Manifold[] = [slice(hole, -10, 10)];
+    for (let i = 0; i < steps; i++) {
+      const d0 = (soft * i) / steps, d1 = (soft * (i + 1)) / steps, mid = (d0 + d1) / 2;
+      const wider = keep(hole.offset(soft - Math.sqrt(soft * soft - (soft - mid) ** 2), 'Round', 2, 48));
+      cutters.push(slice(wider, 4 - d1, 4 - d0 + (i === 0 ? 6 : 0)), slice(wider, -4 + d0 - (i === 0 ? 6 : 0), -4 + d1));
+    }
+    const opening = all(cutters);
     const handle = keep(keep(keep(bar.subtract(opening)).subtract(rod(FREE_D, 0, 0, -hw - 1, hw + 1))).translate(0, -ya, zc));
 
     return {

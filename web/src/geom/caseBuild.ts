@@ -176,7 +176,7 @@ export function buildCaseFor(k: ManifoldToplevel, parts: TrayPart[], base: TrayO
 
   // ---- For the picture: the lid swung open on its hinge, its insert with it ----
   const out = caseOutside(size), hingeY = size.w / 2 + 3.2 + 5 + 5;
-  const open = (m: TriMesh) => movedMesh(movedMesh(m, [0, 0, 0], [0, -hingeY, -seam]), [-100, 0, 0], [0, hingeY, seam]);
+  const open = (m: TriMesh) => movedMesh(movedMesh(m, [0, 0, 0], [0, -hingeY, -seam]), [-98, 0, 0], [0, hingeY, seam]); // the design's own "open" pose
   const view = {
     soft: joined('inserts', [...made.trays.map((t) => t.mesh), ...(filler ? [filler] : []), ...(lidInsert ? [open(lidInsert)] : [])]),
     hard: joined('case', [shell.tub, shell.gasket, open(shell.lid), ...shell.latches.map(open), shell.handle]),
